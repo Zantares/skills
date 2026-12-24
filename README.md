@@ -1,66 +1,46 @@
-# Cursor Personal Skills
+# Personal Skills Backup
 
-This repository syncs personal Cursor Skills and user-level Rules. The layout matches Cursor’s default conventions.
+Git backup and history for personal skills and user-level rules.
 
-## Layout
-
-- `*/SKILL.md` — main definition file for each skill
-- Each subdirectory (except `rules/`) is one independent skill
-- `rules/*.mdc` — user rules tracked in git; safely deployed to `~/.cursor/rules/` on pull
-- `rules/.baseline/*.mdc` — snapshot of last successful deploy (detects live edits)
+- **Skills** live in the user Agent Store (source of truth, Grok Build); this repo is the backup. Each subdirectory (except `rules/`) is one skill: `<skill>/SKILL.md`.
+- **Rules**: `rules/*.mdc` are tracked here and deployed to `~/.cursor/rules/`.
 
 ```
 ~/.cursor/
-├── skills/          # this git repo
-│   ├── rules/       # .mdc files (source of truth for sync)
-│   └── <skill>/SKILL.md
-└── rules/           # live path Cursor loads (synced from skills/rules/)
+├── skills-repo/            # this git repo
+│   ├── rules/*.mdc         # rules (deployed to ~/.cursor/rules/)
+│   └── <skill>/SKILL.md    # skill backups
+├── rules/                  # live rules
+└── .skill-sync-state/      # per-machine sync baseline, NOT in git
 ```
 
 ## Local setup
 
-Place the repository at:
-
-- `~/.cursor/skills/`
-
-After clone or pull, use **更新skill** in Cursor chat for safe deploy (or copy only new files manually). Deploy will not overwrite `~/.cursor/rules/` when live was edited since the last deploy.
-
-Cursor discovers skills under `~/.cursor/skills/` and rules under `~/.cursor/rules/` automatically.
-
-## Cross-machine sync
-
-On any machine, pull the latest skills and rules:
-
 ```bash
-# In Cursor chat: 更新skill / 同步skill
-git -C ~/.cursor/skills pull --ff-only
-# Agent runs safe deploy per skill-sync (not blind cp)
+git clone git@github.com:Zantares/skills.git ~/.cursor/skills-repo
 ```
 
-After editing skills or rules locally, commit and push:
+### Migrating from the legacy layout
 
-```bash
-cp -f ~/.cursor/rules/*.mdc ~/.cursor/skills/rules/   # if you edited live rules
-git -C ~/.cursor/skills add .
-git -C ~/.cursor/skills commit -m "update skills and rules"
-git -C ~/.cursor/skills push
-```
+In the Cursor era this repo lived at `~/.cursor/skills/`, which is also a local skill directory, so its copies could shadow the Agent Store versions. The repo now lives at `~/.cursor/skills-repo/` and `~/.cursor/skills/` should not exist.
 
-## Agent commands (`skill-sync`)
+On a machine that still has the old layout, just say **更新skill**: `skill-sync` moves the repo (`mv ~/.cursor/skills ~/.cursor/skills-repo`) and asks before deleting any leftover copy.
 
-In a Cursor chat you can say:
+## Usage
+
+Sync is driven by the `skill-sync` skill. In a chat say:
 
 | Command | Action |
 |---------|--------|
-| **更新skill** / **pull skill** | Pull from GitHub; safe deploy `skills/rules/` → `~/.cursor/rules/` |
-| **提交skill** / **commit skill** | Diff rules, collect live → repo if needed; commit and push |
-| **检查rule** / **check rules** | Diff repo vs live vs baseline (no git) |
-| **强制部署rule** / **force deploy rules** | Overwrite live from repo after you merged or accept repo version |
+| **更新skill** / pull skill | Pull from GitHub, then deploy updated skills and rules to their live locations |
+| **提交skill** / commit skill | Collect local skills and rules into this repo (skills deleted or renamed in the Agent Store are removed here), commit and push |
+| **检查skill** / **检查rule** | Compare only, no changes |
+| **强制部署** `<name>` | Overwrite live from repo after you merged or accept the repo version |
 
-The `skill-sync` skill guides the agent. Live rules edited since last deploy are not overwritten silently; use diff, merge, then **提交skill** or **强制部署rule**.
+Details (migration, three-way comparison, conflict handling) are maintained only in `skill-sync/SKILL.md`.
 
 ## Notes
 
-- Do not mix in content from the built-in directory `~/.cursor/skills-cursor/`
-- Deploy does not remove extra `.mdc` files that exist only under `~/.cursor/rules/`
-- Baseline duplicates each rule under `rules/.baseline/` to detect local edits (x2 storage tradeoff)
+- Never mix in the built-in directory `~/.cursor/skills-cursor/`.
+- Skills removed from the Agent Store are deleted from this repo on commit; restore with `git checkout <commit>^ -- <name>`. Nothing else is deleted automatically.
+- Do not copy files by hand with `cp -f`; local edits that were not synced yet would be overwritten.
