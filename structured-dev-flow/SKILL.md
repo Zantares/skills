@@ -1,119 +1,59 @@
 ---
 name: structured-dev-flow
-description: Drive coding tasks through a staged collaboration flow: brief requirement restatement, solution/options with risks, discussion, clarification, then implementation and verification. Use only when users explicitly ask for discuss-before-code collaboration (for example: "先讨论后实现", "先给方案和风险点", "确认后再改代码", "先澄清边界再开发"), especially in compiler, MLIR, pattern-matching, or rule-heavy changes.
+description: Discuss-before-code collaboration flow - restate and propose with risks and numbered open questions, lock the agreed semantics, then implement and verify. Applies only to new, not-yet-locked scope. Use only when the user explicitly asks to discuss first (for example "先讨论后实现", "先给方案和风险点", "确认后再改代码", "先澄清边界再开发", "先整理思路再和我讨论") or invokes /structured-dev-flow. Not triggered by domain words alone.
 ---
 
 # Structured Dev Flow
 
-Use this workflow when the user prefers: "understand first, then build".
+「先理解，再动手」：先给方案并澄清，锁定后再改代码。
 
-## Trigger Signals
+## 触发与范围
 
-Apply this skill when the user asks for any of these:
-- "first discuss / do not code yet"
-- "give plan and key points first"
-- "clarify requirements before implementation"
-- "after I confirm, then implement"
-- compiler/pattern rules work that can easily over-match
-- "先讨论后实现 / 先别改代码"
-- "先给方案和风险点"
-- "先澄清需求边界再开发"
-- "等我确认后再动手实现"
-- "按 简述需求->方案->讨论->澄清->实现 的流程来"
+- **触发**：用户明确表示先讨论再实现（如上面的说法），或显式调用本 skill。编译器 / MLIR / 规则匹配等领域词本身**不构成**触发。
+- **意图不明**时只问一句：「你希望我先讨论方案，还是直接开始实现？」用户明确要求直接修改或修 bug 时，不套用本流程。
+- 只想了解某段代码（「先理解这个函数，我再提需求」）：只做只读解释，不进入流程，等用户提出需求再说。
 
-## Mis-trigger Guard
+### 已锁定范围与新增内容
 
-Do NOT apply this skill if the user clearly asks for immediate implementation, bug fix, or direct code edits without discuss-first intent.
+本流程**只对未锁定的新增内容生效**。「已锁定」指本对话中用户已确认的目标、范围、非目标与语义规则。
 
-Domain words alone (compiler/MLIR/pattern/rules) are NOT sufficient triggers.
+| 情形 | 处理 |
+|------|------|
+| 在已锁定范围内的小调整（命名、参数、实现细节，或修正已实现部分的偏差） | 直接做，事后说明 |
+| 新需求，或会超出已锁定范围 / 改变已锁定语义 | 回到「方案与澄清」，**只针对增量部分**，确认后再实现 |
+| 实现过程中发现新歧义，或影响面比锁定时更大 | 停下来，列出问题等用户确认 |
+| 用户在新请求里再次说明「先讨论」 | 按未锁定内容处理 |
 
-If uncertain, ask one concise question: "你希望我先讨论方案，还是直接开始实现？"
+## 流程
 
-## Workflow
+### 1. 理解与方案（不改文件）
 
-### Phase 1 - Brief Requirement Restatement
+可以并且应当**只读调查**：读代码、grep、查调用链，用来让方案落到实处。然后一次回复给出：
 
-- Restate the request in 1-3 sentences.
-- Confirm boundaries (what to change, what not to change).
-- Avoid implementation details in this phase.
+- **目标 / 范围 / 非目标**：各 1–3 句。
+- **可行性与思路**：关键设计点与取舍。
+- **影响面**：逐项列出会动到的代码、测试、文档、示例、环境变量与配置，并说明**明确不动**什么。
+- **风险与缓解**：行为变化、回归、边界用例（哪些情形允许，哪些不允许）。
+- **待确认问题**：**编号**列出，尽量写成可以用「是 / 否 / 选 A」回答的形式，并附上你的默认建议，方便用户按编号回复。
 
-Output shape:
-- Goal
-- Scope
-- Non-goals
+### 2. 讨论与锁定
 
-### Phase 2 - Proposal + Risks
+- 回答追问时给出示例和边界用例，用词精确。
+- 讨论收敛后，把最终语义复述成明确条目（允许的操作、停止条件、拒绝条件、改写目标等），列出已解决与明确推迟的问题，请用户确认。
+- 退出条件：目标 / 范围 / 非目标无冲突；允许与拒绝的情形足以实现；剩余歧义要么已解决，要么明确推迟。
 
-- Provide a concrete feasible approach under current framework semantics.
-- List key design points and trade-offs.
-- Call out failure modes/regression risks (matching precision, behavior drift, rewrite safety).
-- Do not edit files yet.
+### 3. 实现与验证
 
-Output shape:
-- Feasibility
-- High-level approach
-- Key design points
-- Risks and mitigations
+- **确认条件**：用户对锁定的方案表示同意，或逐条回答完待确认问题即可（如「确认」「接受建议」「1. 是 2. 否」），不要求固定短语。
+- 先做最小、局部的改动，再视需要扩大；保持既有行为，除非已明确要改；仅在语义不显然处加注释。
+- **验证**：先做静态检查与代码审阅；`rg`、格式化 dry-run 这类廉价只读检查可直接做。构建、测试等耗时操作**先询问**用户，不自动运行。
+- 汇报时区分：已请求的、已实现的、仍待确认的；说明哪些没有验证，并给出可选的后续验证命令。
 
-### Phase 3 - Discussion
+## 沟通
 
-- Answer user follow-up questions with examples and boundary cases.
-- Keep language precise; avoid ambiguous terms.
-- Compare "allowed" vs "not allowed" cases when matching semantics are involved.
-- When discussion converges, transition to clarification lock instead of repeating the same comparisons.
+- 每个阶段开头用一句话说明在做什么，不贴工具日志；先说决定和行为变化。
+- 全程术语一致。
 
-### Phase 4 - Clarification Lock
+## 附：规则匹配 / 改写类任务（MLIR pass、pattern 等）
 
-Before coding, lock final semantics in explicit bullets:
-- Allowed operations / traversal rules
-- Stop conditions
-- Rewrite conditions and rewrite target
-- Rejection conditions
-
-If any item is unclear, ask concise targeted questions.
-
-Exit criteria for this phase (all required):
-- Goal/scope/non-goals are explicit and non-conflicting.
-- Allowed/rejected cases and stop conditions are complete enough to implement.
-- Open ambiguities are either resolved or explicitly deferred.
-
-### Phase 5 - Implementation
-
-- Implement only after explicit confirmation from whitelist phrases, such as:
-  - "可以开始改代码"
-  - "按这个方案实现"
-  - "开始实现"
-  - "go ahead"
-- Keep changes minimal and local first, then widen scope.
-- Preserve existing behavior unless clarified otherwise.
-- Add/adjust comments only where semantics are non-obvious.
-
-### Phase 6 - Verification + Report
-
-- Default to static verification and code inspection first.
-- Do NOT auto-run tests/build by default.
-- Ask the user whether they want minimal test verification or compile verification before running them.
-- Report what changed, why, and what remains unverified.
-- If tests/build are not requested, include suggested next validation commands as optional follow-ups.
-
-## Communication Rules
-
-- Keep progress updates short and frequent during exploration/editing.
-- Lead with decisions and behavior changes, not tool logs.
-- Use consistent terminology across the whole thread.
-- Separate:
-  - what was requested
-  - what was implemented
-  - what still needs confirmation
-
-## Quality Checklist
-
-Before final response, verify:
-- Did we delay coding until user confirmation?
-- Are semantics locked in explicit rules?
-- Are rewrite side effects clearly stated?
-- Are risky generalizations guarded by checks?
-- Did we apply mis-trigger guard before entering this flow?
-- Did we use confirmation whitelist before coding?
-- Did verification at least include static checks/code inspection?
-
+锁定语义时额外写清：允许的遍历与操作、停止条件、改写条件与改写目标、拒绝条件；对比「允许」与「不允许」的用例，防止过度匹配；说明改写的副作用。

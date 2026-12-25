@@ -1,23 +1,30 @@
 ﻿# =============================================================================
-# Rebind History/@ index: UPDATE composerHeaders.workspaceId OLD -> NEW
-# (tableGateEnabled / migratedToTable). Optionally patch value JSON.
+# Rebind History/@ index: UPDATE composerHeaders.workspaceId OLD -> NEW,
+# then patch workspaceIdentifier in composerHeaders.value JSON.
 # uri.authority / remoteAuthority = "ssh-remote+<hex>" (literal +).
 # uri.external / folder URI = "ssh-remote%2B<hex>".
-# Does not mass-replace cursorDiskKV / bubble bodies.
+# Does not touch cursorDiskKV / bubble bodies.
 #
-# Usage (Cursor FULLY quit):
-#   powershell -ExecutionPolicy Bypass -File .\fix-composerheaders-table-workspace.ps1 -OldId <OLD> -NewId <NEW>
+# Data root (Cursor, Grok Build, ...) is auto-detected: a dir under %APPDATA% or
+# %LOCALAPPDATA% whose User\globalStorage\state.vscdb has a composerHeaders table.
+# Several matches -> pass -DataRoot. "App closed" = state.vscdb not held open.
+#
+# Usage (app FULLY quit):
+#   powershell -ExecutionPolicy Bypass -File .\fix-composerheaders-table-workspace.ps1 -OldId <OLD> -NewId <NEW> [-DataRoot <dir>] [-OldFolderUri <uri>]
 # =============================================================================
 
 param(
   [Parameter(Mandatory=$true)][string]$OldId,
-  [Parameter(Mandatory=$true)][string]$NewId
+  [Parameter(Mandatory=$true)][string]$NewId,
+  [string]$DataRoot = '',
+  # Only when workspaceStorage\<OldId> is gone: the old folder URI, e.g. vscode-remote://ssh-remote%2B<hex>/home/old
+  [string]$OldFolderUri = ''
 )
 
 $ErrorActionPreference = 'Stop'
 
 function Get-WorkspaceFolderUri([string]$workspaceId) {
-  $wj = Join-Path $env:APPDATA "Cursor\User\workspaceStorage\$workspaceId\workspace.json"
+  $wj = Join-Path $script:WsRoot "$workspaceId\workspace.json"
   if (-not (Test-Path $wj)) { throw "Missing workspace.json for $workspaceId" }
   $obj = Get-Content $wj -Raw | ConvertFrom-Json
   if (-not $obj.folder) { throw "No folder URI in $wj" }
@@ -95,6 +102,23 @@ public static class WinSqlite3Fix {
   public static void Exec(IntPtr db, string sql) {
     IntPtr err; int rc = sqlite3_exec(db, Z(sql), IntPtr.Zero, IntPtr.Zero, out err);
     if (rc != SQLITE_OK) throw new Exception("exec " + rc + ": " + PtrToUtf8(err));
+  }
+  public static string Scalar(IntPtr db, string sql) {
+    IntPtr stmt; int rc = sqlite3_prepare_v2(db, Z(sql), -1, out stmt, IntPtr.Zero);
+    if (rc != SQLITE_OK) throw new Exception(PtrToUtf8(sqlite3_errmsg(db)));
+    try {
+      if (sqlite3_step(stmt) != SQLITE_ROW) return null;
+      return PtrToUtf8(sqlite3_column_text(stmt, 0));
+    } finally { sqlite3_finalize(stmt); }
+  }
+  public static List<string> Columns(IntPtr db, string table) {
+    var list = new List<string>();
+    IntPtr stmt; int rc = sqlite3_prepare_v2(db, Z("PRAGMA table_info(" + table + ")"), -1, out stmt, IntPtr.Zero);
+    if (rc != SQLITE_OK) throw new Exception(PtrToUtf8(sqlite3_errmsg(db)));
+    try {
+      while (sqlite3_step(stmt) == SQLITE_ROW) list.Add(PtrToUtf8(sqlite3_column_text(stmt, 1)));
+    } finally { sqlite3_finalize(stmt); }
+    return list;
   }
   public static string GetText(IntPtr db, string table, string key) {
     IntPtr stmt; int rc = sqlite3_prepare_v2(db, Z("SELECT value FROM " + table + " WHERE key=?"), -1, out stmt, IntPtr.Zero);
@@ -226,24 +250,100 @@ Add-Type -TypeDefinition $sqliteCode -Language CSharp -ErrorAction Stop
 
 function Out([string]$s) { Write-Host $s }
 
-$GlobalDb = Join-Path $env:APPDATA 'Cursor\User\globalStorage\state.vscdb'
+function Get-CandidateRoots {
+  foreach ($base in @($env:APPDATA, $env:LOCALAPPDATA)) {
+    if (-not $base -or -not (Test-Path $base)) { continue }
+    Get-ChildItem $base -Directory -ErrorAction SilentlyContinue |
+      Where-Object { Test-Path (Join-Path $_.FullName 'User\globalStorage\state.vscdb') } |
+      ForEach-Object { $_.FullName }
+  }
+}
+
+function Get-ComposerHeaderColumns([string]$root) {
+  $db = [WinSqlite3Fix]::Open((Join-Path $root 'User\globalStorage\state.vscdb'), $true)
+  try { return @([WinSqlite3Fix]::Columns($db, 'composerHeaders')) }
+  finally { [void][WinSqlite3Fix]::sqlite3_close($db) }
+}
+
+function Test-FileInUse([string]$path) {
+  try {
+    $fs = [System.IO.File]::Open($path, 'Open', 'ReadWrite', 'None')
+    $fs.Close()
+    return $false
+  } catch [System.IO.IOException] { return $true }
+}
+
+function Replace-PathToken([string]$s, [string]$old, [string]$new) {
+  # Path-boundary match: /home/lu must not hit /home/luteng
+  return [regex]::Replace($s, [regex]::Escape($old) + '(?=[/"\\]|$)', $new.Replace('$', '$$'))
+}
+
+if ($DataRoot) {
+  $roots = @($DataRoot)
+} else {
+  $roots = @(Get-CandidateRoots | Where-Object {
+    try { (Get-ComposerHeaderColumns $_).Count -gt 0 } catch { $false }
+  })
+}
+if ($roots.Count -eq 0) {
+  throw 'No data root with a composerHeaders table found under %APPDATA% / %LOCALAPPDATA%. Run discover script, then pass -DataRoot <dir>.'
+}
+if ($roots.Count -gt 1) {
+  Out 'Multiple data roots have composerHeaders:'
+  foreach ($r in $roots) { Out "  $r" }
+  throw 'Pass -DataRoot <dir> for the app whose History is broken.'
+}
+$Root = $roots[0]
+$GlobalDb = Join-Path $Root 'User\globalStorage\state.vscdb'
+$WsRoot = Join-Path $Root 'User\workspaceStorage'
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
-$BackupDir = Join-Path $env:USERPROFILE "Desktop\cursor_composerHeaders_table_backup_$Stamp"
+$BackupDir = Join-Path $env:USERPROFILE "Desktop\chat_history_backup_$Stamp"
 
 Out '==== FIX composerHeaders TABLE workspaceId ===='
+Out ("DataRoot=$Root")
 Out ("globalDb=$GlobalDb")
 Out ("OLD workspaceId=$OldId")
 Out ("NEW workspaceId=$NewId")
 
-$procs = @(Get-Process | Where-Object { $_.ProcessName -like 'Cursor*' })
-if ($procs.Count -gt 0) {
-  Out ("ERROR: Cursor still running ($($procs.Count) processes). Fully quit Cursor first.")
+if (-not (Test-Path $GlobalDb)) { throw "Missing $GlobalDb" }
+if (Test-FileInUse $GlobalDb) {
+  Out 'ERROR: state.vscdb is held open by another process. Fully quit the app (all windows) first.'
+  Get-Process | Where-Object { $_.ProcessName -match 'Cursor|Grok' } |
+    Select-Object -Unique ProcessName | ForEach-Object { Out ("  running: {0}" -f $_.ProcessName) }
   Read-Host 'Press Enter to continue'
   exit 1
 }
-if (-not (Test-Path $GlobalDb)) { throw "Missing $GlobalDb" }
 
-$oldFolder = Get-WorkspaceFolderUri $OldId
+$cols = @(Get-ComposerHeaderColumns $Root)
+$missing = @('composerId','workspaceId','isArchived','recency','value' | Where-Object { $cols -notcontains $_ })
+if ($missing.Count -gt 0) {
+  throw ("composerHeaders schema changed (missing: {0}; has: {1}). Do not write; re-check the storage model first." -f ($missing -join ','), ($cols -join ','))
+}
+
+# Gates: if the app does not read composerHeaders, rebinding it changes nothing
+$ro = [WinSqlite3Fix]::Open($GlobalDb, $true)
+try {
+  $kvTables = @('ItemTable','cursorDiskKV' | Where-Object { [WinSqlite3Fix]::Scalar($ro, "SELECT name FROM sqlite_master WHERE type='table' AND name='$_'") })
+  function Read-Gate([string]$key) {
+    foreach ($t in $kvTables) { $v = [WinSqlite3Fix]::GetText($ro, $t, $key); if ($null -ne $v) { return $v } }
+    return $null
+  }
+  $gates = @{
+    tableGateEnabled = Read-Gate 'composer.composerHeaders.tableGateEnabled'
+    migratedToTable  = Read-Gate 'composer.composerHeaders.migratedToTable'
+  }
+} finally { [void][WinSqlite3Fix]::sqlite3_close($ro) }
+$gateOff = @($gates.GetEnumerator() | Where-Object { $null -ne $_.Value -and $_.Value.Trim().Trim('"').ToLower() -in @('false','0') })
+if ($gateOff.Count -gt 0) {
+  foreach ($g in $gateOff) { Out ("  {0}={1}" -f $g.Key, $g.Value) }
+  throw 'composerHeaders gates are off: the app is not reading this table. Do not write; re-check the storage model first.'
+}
+
+if ($OldFolderUri) {
+  $oldFolder = $OldFolderUri
+} else {
+  $oldFolder = Get-WorkspaceFolderUri $OldId
+}
 $newFolder = Get-WorkspaceFolderUri $NewId
 $oldParts = Split-RemoteFolderUri $oldFolder
 $newParts = Split-RemoteFolderUri $newFolder
@@ -290,7 +390,7 @@ if ($nOld -le 0) {
 
 Out ''
 Out 'This will:'
-Out "  1) Backup state.vscdb (+ wal/shm if any) to Desktop"
+Out "  1) Backup state.vscdb (+ wal/shm if any) to $BackupDir"
 Out "  2) UPDATE composerHeaders SET workspaceId=NEW WHERE workspaceId=OLD  ($nOld rows)"
 Out '  3) If value JSON contains workspaceIdentifier with OLD id/path, patch those fields to NEW'
 Out '     uri.authority uses ssh-remote+HEX; uri.external keeps ssh-remote%2BHEX'
@@ -333,12 +433,12 @@ try {
     $dirty = $false
     if ($obj.workspaceIdentifier) {
       $ws = $obj.workspaceIdentifier
-      if ([string]$ws.id -eq $OldId -or [string]$ws.id -ne $NewId) {
+      if ([string]$ws.id -ne $NewId) {
         $ws.id = $NewId
         $dirty = $true
       }
       if ($ws.uri) {
-        if ([string]$ws.uri.path -eq $OldPath -or [string]$ws.uri.path -ne $NewPath) {
+        if ([string]$ws.uri.path -ne $NewPath) {
           $ws.uri.path = $NewPath
           $dirty = $true
         }
@@ -357,14 +457,14 @@ try {
       }
       $obj.workspaceIdentifier = $ws
     }
-    # also raw replace of old id in value if still present as workspaceId field
+    # Remaining OLD id / path elsewhere in value; fsPath backslashes are doubled in JSON text
     $json = $obj | ConvertTo-Json -Depth 20 -Compress
-    if ($json.Contains($OldId) -or $json.Contains($OldPath)) {
-      $oldFs = '\' + ($OldPath.TrimStart('/') -replace '/','\')
-      $newFs = '\' + ($NewPath.TrimStart('/') -replace '/','\')
-      $json = $json.Replace($OldId, $NewId).Replace($OldPath, $NewPath).Replace($oldFs, $newFs)
-      $dirty = $true
-    }
+    $oldFsJson = ('\' + ($OldPath.TrimStart('/') -replace '/','\')).Replace('\','\\')
+    $newFsJson = ('\' + ($NewPath.TrimStart('/') -replace '/','\')).Replace('\','\\')
+    $j2 = $json.Replace($OldId, $NewId)
+    $j2 = Replace-PathToken $j2 $OldPath $NewPath
+    $j2 = Replace-PathToken $j2 $oldFsJson $newFsJson
+    if ($j2 -ne $json) { $json = $j2; $dirty = $true }
     $jsonFixed = [regex]::Replace($json, '(\"(?:remoteAuthority|authority)\"\s*:\s*\")ssh-remote%(?:25)?2B', '${1}ssh-remote+')
     if ($jsonFixed -ne $json) { $dirty = $true; $json = $jsonFixed }
     if ($dirty) {
@@ -379,9 +479,12 @@ try {
 
   $nOld2 = [WinSqlite3Fix]::CountWhere($db, 'SELECT COUNT(*) FROM composerHeaders WHERE workspaceId=?', $OldId, $null)
   $nNew2 = [WinSqlite3Fix]::CountWhere($db, 'SELECT COUNT(*) FROM composerHeaders WHERE workspaceId=?', $NewId, $null)
+  $integrity = [WinSqlite3Fix]::Scalar($db, 'PRAGMA integrity_check')
   Out '==== POST ===='
   Out ("  workspaceId=OLD: $nOld2")
   Out ("  workspaceId=NEW: $nNew2")
+  Out ("  integrity_check: $integrity")
+  if ($integrity -ne 'ok') { Out 'WARNING: integrity_check failed. Restore from backup (see below) before reopening the app.' }
 }
 catch {
   try { [WinSqlite3Fix]::Exec($db, 'ROLLBACK') } catch {}
@@ -391,10 +494,12 @@ finally {
   [void][WinSqlite3Fix]::sqlite3_close($db)
 }
 
-# remove wal/shm so Cursor cannot replay old pages over our update
+# remove wal/shm so the app cannot replay old pages over our update
 Remove-Item ($GlobalDb + '-wal'), ($GlobalDb + '-shm') -ErrorAction SilentlyContinue
 Out 'Cleared state.vscdb-wal / -shm (if any)'
 Out ''
-Out ("DONE. Reopen Cursor on the same SSH host + path {0} and check History / @." -f $NewPath)
+Out ("DONE. Reopen the app on the same SSH host + path {0} and check History / @." -f $NewPath)
 Out ("Backup: $BackupDir")
+Out 'To undo: quit the app, copy backup state.vscdb (and -wal/-shm if present) over'
+Out ("  $GlobalDb, deleting any current state.vscdb-wal / -shm first.")
 Read-Host 'Press Enter to continue'

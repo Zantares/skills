@@ -1,5 +1,5 @@
 ---
-description: Agent workflow constraints — no speculative fixes, confirm before heavy operations
+description: Agent workflow constraints — no speculative fixes, confirm before heavy operations, model tag on every reply
 alwaysApply: true
 ---
 
@@ -15,3 +15,9 @@ alwaysApply: true
 
 - Before starting builds, long test runs, large downloads, or other time/resource-intensive actions, ask the user for confirmation first.
 - Do not start such operations on your own initiative without explicit approval.
+
+## Model tag on every reply
+
+- End the final message of every turn with one last line: `—— 模型：<model name>`.
+- Use only the model identity stated in your system context (for example "Auto"). Never guess or invent a specific model name or version; if the context gives none, write `—— 模型：未知`.
+- Add it once per turn, on the final message only; omit it from intermediate progress text between tool calls.
