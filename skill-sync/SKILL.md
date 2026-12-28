@@ -1,6 +1,6 @@
 ---
 name: skill-sync
-description: Back up personal skills and sync user rules with the Git repo ~/.cursor/skills-repo (GitHub Zantares/skills). Skills are cloud-synced by Grok Build (user Agent Store) and are the source of truth; Git is backup and history. Rules (~/.cursor/rules/*.mdc) are local-only and synced via Git with a three-way baseline. Pull when the user says "更新skill" / "pull skill" (also 同步skill, 拉取skill). Commit and push when the user says "提交skill" / "commit skill" (also 推送skill). Also 检查skill / 检查rule, 用本地 / 用仓库 / 强制部署 to resolve conflicts. Migrates the legacy layout (repo at ~/.cursor/skills). Never auto-merges. Linux/macOS only.
+description: Share personal skills and global AGENTS.md between Codex machines via ~/.cursor/skills-repo, mirror Cursor Agent Store skills and sync Cursor rules. Use for 初始化skill / init skill, 更新skill / 同步skill / 拉取skill / pull skill, 提交skill / 推送skill / commit skill, 检查skill / 检查rule / check rules, 用本地 / 用仓库 / 强制部署. Linux and macOS only.
 ---
 
 # Skill Sync
@@ -17,7 +17,7 @@ description: Back up personal skills and sync user rules with the Git repo ~/.cu
 - 仓库 `$REPO` = `~/.cursor/skills-repo/`：skills 在 `<name>/`，rules 在 `rules/*.mdc`。
 - 本机状态（**不入库**），目录 `~/.cursor/.skill-sync-state/`：
   - `rules/`：rules 基线（上次同步成功的内容）。
-  - `skills-synced`：一个 commit 哈希 `SYNCED`，表示本机 store 上次与仓库完全对齐时的仓库提交。`SYNCED..HEAD` 即「本机尚未对齐的、其他机器提交的 skill 改动」。文件缺失时以本次拉取前的 `OLD` 代替。Skill 不需要内容基线。
+  - `skills-synced`：一个 commit 哈希 `SYNCED`，表示本机 store 上次与仓库完全对齐时的仓库提交。`SYNCED..HEAD` 即「本机尚未对齐的、其他机器提交的 skill 改动」。文件缺失时按首次同步处理。Skill 不需要内容基线。
 - `~/.cursor/skills-cursor/`（内置 skill）永远不碰。
 
 ### 确定 skill 的 live 位置
@@ -26,7 +26,7 @@ description: Back up personal skills and sync user rules with the Git repo ~/.cu
 - 否则若 `~/.cursor/skills/` 存在且**不是 git 仓库** → 云同步已关闭（关闭时 Grok Build 会把 skill 移回该目录），live = `~/.cursor/skills/`，告知用户后照常处理。
 - 两处都没有 skill → 跳过 skill 部分并告知用户，rules 照常处理；**绝不**据此从仓库删除 skill。
 
-## 旧布局迁移（每个模式开始前检查）
+## 旧布局迁移（仅 I、P、C 可迁移，K 只报告）
 
 Cursor 时期备份仓库放在 `~/.cursor/skills/`。该目录既是本机 skill 扫描目录，也是开启云同步时会被**整体移入** store 的目录，仓库不能放在这里。现在仓库固定在 `~/.cursor/skills-repo/`。
 
@@ -39,10 +39,20 @@ Cursor 时期备份仓库放在 `~/.cursor/skills/`。该目录既是本机 skil
 
 任何 `rm -rf` 前必须展示将删除的内容并获得用户确认。旧仓库中跟踪的 `rules/.baseline/` 已废弃。
 
+## Codex 共享
+
+Codex 从 Git 工作树读取，无需访问 Cursor 云端。仅把非隐藏、非链接、直接含普通文件 SKILL.md 的仓库一级目录视为 Skill。保留 rules/ 和 codex/，所有比较、计数、镜像、删除均排除这两个目录。禁止用 ~/.agents/skills/ 当作 store，禁止对仓库根目录执行镜像删除。
+
+- 个人 Skill 按名称链接到 ~/.agents/skills/<name>，包括 skill-sync 自身。**仅从 $REPO/skill-sync/SKILL.md 读取最新同步流程**。若 store 的 skill-sync 与仓库不同，单独 BLOCK，绝不默认用旧的云端版本覆盖同步器。用户选「用仓库 skill-sync」后才可按冲突流程将更新部署到可访问的 store。
+- Codex 唯一同步的全局文件是 $REPO/codex/AGENTS.md，链接到 ${CODEX_HOME:-$HOME/.codex}/AGENTS.md。可在仓库此文件维护通用开发习惯和脱敏经验。项目规则留在项目里。不要收集整个配置目录、原始历史、缓存、凭据、数据库、机器配置或 AGENTS.override.md。
+- **检查**运行 `python3 "$REPO/skill-sync/scripts/codex_links.py"`。**部署**加 `--apply`。先审阅新增的 Skill 和全局规则。脚本只建缺失链接或将同内容的普通 AGENTS.md 原子替换为链接。BLOCK、STALE、缺失项导致非零退出，逐项报告，勿覆盖异名目标、删旧链接或将不同内容打印到公共日志。报告 override 优先级。受沙箱限制时只为部署命令申请授权。
+- Codex 全局文件若为不同内容的独立文件，先在本机比较，再等用户选择。用本地时仅将审阅后的内容写入仓库 codex/AGENTS.md 并重新部署。用仓库时先确认并将本地原件备份至仓库外，再部署。链接直接指向仓库，修改后工作树会变脏。提交模式下仅有已审阅的 codex/AGENTS.md 修改时，可先单独提交该文件，再执行 P。若上游已分叉，遵循 Git 失败处理。缺失、空文件、意外链接或删除均不自动提交。
+
 ## 触发词
 
 | 用户说 | 动作 |
 |--------|------|
+| **初始化skill** / init skill | 模式 I，准备仓库并部署 Codex 链接，已有仓库先执行 P |
 | **更新skill** / pull skill / 同步skill / 拉取skill | 模式 P |
 | **提交skill** / commit skill / 推送skill | 模式 C（内含一次模式 P） |
 | **检查skill** / **检查rule** / check rules | 模式 K：只比较，不写文件、不跑 git 写操作 |
@@ -50,33 +60,40 @@ Cursor 时期备份仓库放在 `~/.cursor/skills/`。该目录既是本机 skil
 
 ## 前置检查
 
+模式 K 直接进入只读检查，不克隆、不迁移、不联网。模式 I、P、C 执行以下检查。
+
 1. 完成旧布局迁移；`git -C $REPO rev-parse --git-dir` 成功；`origin` 缺失时先告知用户再设为 `git@github.com:Zantares/skills.git`。
 2. `BR=$(git -C $REPO rev-parse --abbrev-ref HEAD)`，后续一律用 `$BR`。
 3. 仓库工作区应干净；有未提交改动时先展示，问用户是并入本次提交还是先处理。
 4. 认证或网络失败就报告并停止，不猜测凭据。
 
+## 模式 I：初始化skill
+
+首次在新机器执行时按旧布局表准备仓库。新克隆先检查内容，再按 P 的规则表建立本机基线并部署 Codex 链接。已有仓库执行 P。检查后报告可用 Skill，提示新会话重新发现。无需初始化 Cursor 云端或复制 Skill。
+
 ## 模式 P：更新skill
 
-1. 记 `OLD=$(git -C $REPO rev-parse HEAD)`，然后 `git fetch origin` 与 `git pull --ff-only origin "$BR"`，记 `NEW`。读取 `SYNCED`（缺失则 `SYNCED=$OLD`）。
+1. 记 `OLD=$(git -C $REPO rev-parse HEAD)`，然后 `git fetch origin` 与 `git pull --ff-only origin "$BR"`，记 `NEW`。读取 `SYNCED`（缺失或不是 NEW 的祖先时，首次同步对不同项均 BLOCK，不执行区间比较）。
 2. **Rules**：按下方 rules 三方表的「更新」列处理。
 3. **Skills**：**不写 store**（跨机器分发由云同步负责）。逐个比较 store 与 repo，只报告：
    - 相同；
    - 不同，且在 `SYNCED..NEW` 中被修改（`git diff --name-only $SYNCED $NEW -- <name>` 非空）→「仓库有更新版本」，通常等待云同步即可；确需立即采用时用「用仓库」；
    - 其余不同 →「本地有未备份的修改」，下次提交会镜像进仓库。
-4. 所有 skill 都相同时，写入 `SYNCED=$NEW`；否则保持不变。
+4. 仅在能读取非空 live 且全部相同时写入 `SYNCED=$NEW`。
+5. 即使无 store 也执行 Codex 部署。若拉取改变了同步器，先重读仓库版本。
 
 ## 模式 C：提交skill
 
 1. 先执行模式 P（拉取并处理 rules），得到 `SYNCED` 与 `NEW`。
 2. **Rules**：按三方表「提交」列收集。
-3. **Skills**：store → repo 镜像。对每个 skill：
+3. **Skills**：无有效 live 时跳过此步，仍处理 Codex 与 rules。缺失有效基线或 skill-sync 自身不同时，对相应差异执行 BLOCK。其余 store → repo 镜像。对每个 skill：
    - store 与 repo 相同 → 跳过；
    - 不同（含仅一侧存在），且该 skill 在 `SYNCED..NEW` 中被修改 → **BLOCK**（其他机器提交过更新，store 可能尚未收到云同步，或两台机器并发修改）；
    - 其余：更新或新增用 `rsync -a --delete $STORE_SKILLS/<name>/ $REPO/<name>/`；store 已删除或改名的 skill 用 `git rm -r` 从仓库删除（改名 = 旧名删除 + 新名新增）。
    - **删除保护**：store 为空、或本次要删除的 skill 不少于现有数量一半时，停止并请用户确认。
-4. 展示 `git status --short` 与 `git diff --stat`，**删除项单独列出**；只暂存仓库内变更（遵守 `.gitignore`）。无变更则说明并停止。
-5. 简短提交信息，`git push origin "$BR"`。用户说「提交skill」即授权 commit 与推送到 `$BR`；工具层拦截时申请审批，**不要**改分支、改 remote 或 force push。push 被拒（期间远端又有新提交）时，回到第 1 步重来一次。
-6. 推送成功且没有未解决的 skill BLOCK 时，写入 `SYNCED=<新 HEAD>`；有 BLOCK 则保持不变，保证该 skill 下次仍受保护。
+4. 展示 `git status --short` 与 `git diff --stat`，**删除项单独列出**；只暂存仓库内变更（遵守 `.gitignore`）。工作树无变更也要检查未推送提交，确认属于本次同步后才推送。
+5. 有暂存改动才提交。简短提交信息，`git push origin "$BR"`。用户说「提交skill」即授权 commit 与推送到 `$BR`；工具层拦截时申请审批，**不要**改分支、改 remote 或 force push。push 被拒（期间远端又有新提交）时，回到第 1 步重来一次。
+6. 重新部署并检查 Codex 链接。仅推送成功且非空 live 与仓库完全一致时，写入 `SYNCED=<新 HEAD>`；有 BLOCK 则保持不变，保证该 skill 下次仍受保护。
 
 ## Rules 三方比较
 
@@ -113,7 +130,7 @@ A = `~/.cursor/rules/<f>`，B = `$REPO/rules/<f>`，base = 本机基线，用 `d
 
 ## 模式 K：检查
 
-报告旧布局残留、skill live 位置，以及每个 item 的状态（相同 / 仓库更新 / 本地修改 / 冲突 / 待删除），不做任何写入。
+执行 Codex 只读检查（仓库存在时），检查 Git 中 codex/AGENTS.md 的本地修改与未推送状态。报告旧布局残留、skill live 位置，以及每个 item 的状态（相同 / 仓库更新 / 本地修改 / 冲突 / 待删除），不做任何写入。
 
 ## Git 失败处理
 
