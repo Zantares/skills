@@ -16,23 +16,31 @@ Git backup and history for personal skills, and the sync channel for user-level 
 
 ## Local setup
 
-```bash
-git clone git@github.com:Zantares/skills.git ~/.cursor/skills-repo
-```
+Clone `git@github.com:Zantares/skills.git` into `.cursor/skills-repo` under your home directory. Install Git and Python 3.9+ on Windows or Linux.
 
 ### Codex on a new machine
 
-Review the clone, then run the following commands with Python 3.9 or later.
+Review the skills, Codex instructions and Cursor rules independently. From the repository root, use these commands to preview changes.
 
-```bash
-cd ~/.cursor/skills-repo
-python3 skill-sync/scripts/codex_links.py --apply
-python3 skill-sync/scripts/codex_links.py
+```powershell
+# Windows PowerShell
+python -B skill-sync/scripts/codex_links.py
+python -B skill-sync/scripts/sync_files.py rules check
+python -B skill-sync/scripts/test_sync.py
 ```
 
-Start a new Codex session. Each personal skill, including skill-sync, is linked under `~/.agents/skills/`. The global `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`) points to `codex/AGENTS.md`. Changes to that file are Git changes. Keep machine-specific settings, transcripts, credentials and caches outside this repository. A local nonempty AGENTS.override.md takes precedence.
+```bash
+# Linux
+python3 -B skill-sync/scripts/codex_links.py
+python3 -B skill-sync/scripts/sync_files.py rules check
+python3 -B skill-sync/scripts/test_sync.py
+```
 
-The check command writes nothing. Deployment preserves conflicting files and foreign links. Review stale links manually. Run **更新skill** to fetch updates and link new skills. Without a Cursor store, Codex still uses the Git copies. To update an older cloud copy of the synchronizer, use **用仓库 skill-sync** from a session with access to the store after reviewing the differences.
+Append `--apply` to the first command to deploy Codex settings. Add `--skills-only` to skip global instructions. Change `rules check` to `rules pull` to deploy Cursor rules. Checks leave files unchanged. Start a new Codex session after installation.
+
+Skills under `~/.agents/skills` use Linux symlinks or Windows junctions. Linux links `$CODEX_HOME/AGENTS.md` (default `~/.codex/AGENTS.md`) to `codex/AGENTS.md`. Windows keeps a managed copy with a baseline under `~/.cursor/.skill-sync-state/codex/` unless already linked. Review local edits before updating. A nonempty AGENTS.override.md takes precedence. Keep machine settings, transcripts, credentials and caches outside Git. Cursor rules stay separate under `~/.cursor/rules/`.
+
+Deployment preserves conflicting files and foreign links. Review stale links manually. Run **更新skill** to fetch updates and link new skills. Without a Cursor store, Codex still uses the Git copies. To update an older cloud copy of the synchronizer, use **用仓库 skill-sync** from a session with access to the store after reviewing the differences.
 
 ### Migrating from the legacy layout
 
